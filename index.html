@@ -276,6 +276,20 @@ function onEvent(ev) {
   }
 }
 
+// A bank shown as docked in the machine's status is no longer on rent.
+// Catches returns that happened while this page was closed or the phone was asleep
+// (events are not stored by the broker, the status is).
+function reconcile() {
+  if (!status || !Array.isArray(status.slots)) return;
+  let changed = false;
+  for (const r of rentals) {
+    if (r.returned || Date.now() - r.start < 5000) continue;
+    const s = status.slots.find(x => x.bank === r.bank && x.state !== 'unlocked');
+    if (s) { r.returned = Date.now(); r.returnSlot = s.slot; r.late = true; changed = true; }
+  }
+  if (changed) { store.set('pbrentals', rentals); renderRentals(); }
+}
+
 // ---------------- Operator ----------------
 document.querySelectorAll('[data-cmd]').forEach(b => b.addEventListener('click', () =>
   publishCmd({cmd: b.dataset.cmd, txn: 'op' + Date.now().toString(36)})));
@@ -319,7 +333,7 @@ function connect() {
     log('←', topic, msg);
     if (topic.endsWith('/online')) { online = msg === '1'; renderOnline(); return; }
     let j; try { j = JSON.parse(msg); } catch { return; }
-    if (topic.endsWith('/status')) { status = j; renderSlots(); renderOnline(); }
+    if (topic.endsWith('/status')) { status = j; reconcile(); renderSlots(); renderOnline(); }
     else if (topic.endsWith('/event')) onEvent(j);
   });
 }
