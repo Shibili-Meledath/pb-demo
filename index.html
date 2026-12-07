@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Power Bank Rental Demo</title>
+<style>
+/* VOICE: friendly, quick, phone-first rental app.  IDEA: the machine's four slots, live.
+   PICTURE: the slot strip mirrors the real LEDs.  COLOUR: charge green, ink, warm amber for waiting.
+   TYPE: system sans.  LAYOUT: one column, big tap targets. */
+:root{color-scheme:light dark;--bg:light-dark(#f4f6f3,#0f1412);--card:light-dark(#fff,#18201c);--ink:light-dark(#101814,#e8efe9);
+--mute:light-dark(#5b6a61,#93a39a);--line:light-dark(#dfe6e0,#26302b);--green:#12a150;--amber:#e39b00;--red:#d6343a;--blue:#3a6fd8}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+main{max-width:560px;margin:0 auto;padding:16px}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:4px 0 16px}
+h1{font-size:22px;line-height:1.1;margin:0}
+h2{font-size:17px;margin:0 0 10px}
+.sub{color:var(--mute);font-size:13px}
+.badge{font-size:13px;padding:4px 10px;border-radius:999px;background:var(--line);white-space:nowrap}
+.badge.on{background:#12a15022;color:var(--green)}.badge.off{background:#d6343a22;color:var(--red)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;margin-bottom:14px}
+.slots{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.slot{border-radius:12px;padding:12px 6px;text-align:center;border:1px solid var(--line)}
+.slot b{display:block;font-size:13px;color:var(--mute);font-weight:600}
+.slot .bank{font-size:15px;font-weight:700;margin-top:4px}
+.slot .st{font-size:12px;margin-top:2px}
+.slot .led{width:14px;height:14px;border-radius:50%;margin:0 auto 6px;background:#8884}
+.s-available .led{background:var(--green);box-shadow:0 0 10px var(--green)}
+.s-unlocked .led{background:var(--amber);animation:blink .4s steps(2) infinite}
+.s-fault .led,.s-blocked .led{background:var(--red)}
+.s-empty .led{background:var(--blue);opacity:.45}
+@keyframes blink{50%{opacity:.15}}
+button{font:inherit;min-height:44px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:10px 14px;cursor:pointer}
+button:focus-visible,input:focus-visible{outline:3px solid var(--green);outline-offset:2px}
+button.primary{background:var(--green);color:#fff;border:0;font-weight:700;width:100%;font-size:18px;min-height:56px}
+button:disabled{opacity:.45;cursor:not-allowed}
+.row{display:flex;gap:8px;flex-wrap:wrap}.row>button{flex:1 1 120px}
+.rental{display:flex;justify-content:space-between;gap:10px;padding:10px 0;border-top:1px solid var(--line)}
+.rental:first-of-type{border-top:0}
+.big{font-size:20px;font-weight:700;font-variant-numeric:tabular-nums}
+label{display:block;font-size:13px;color:var(--mute);margin:10px 0 4px}
+input{font:inherit;font-size:16px;width:100%;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+details>summary{cursor:pointer;font-weight:700;min-height:32px}
+.log{font:12px/1.45 ui-monospace,Menlo,Consolas,monospace;max-height:260px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--bg);border-radius:10px;padding:10px}
+.note{font-size:12px;color:var(--mute)}
+#sheet{position:fixed;inset:0;background:#0008;display:none;align-items:flex-end;justify-content:center;z-index:5}
+#sheet.open{display:flex}
+#sheet .card{width:100%;max-width:560px;margin:0;border-radius:20px 20px 0 0;padding:24px 20px 28px}
+.center{text-align:center}
+.spinner{width:42px;height:42px;border-radius:50%;border:4px solid var(--line);border-top-color:var(--green);margin:12px auto;animation:spin 1s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.ok{color:var(--green)}.err{color:var(--red)}
+#qr{display:flex;justify-content:center;padding:12px;background:#fff;border-radius:12px;width:max-content;margin:8px auto}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <h1>Power Bank Rental</h1>
+      <div class="sub">Machine <span id="mid">-</span> · demo, payments simulated</div>
+    </div>
+    <span id="online" class="badge">connecting…</span>
+  </header>
+
+  <section class="card">
+    <h2>Machine</h2>
+    <div class="slots" id="slots"></div>
+    <p class="sub" id="statusline" style="margin:10px 0 0">Waiting for machine status…</p>
+  </section>
+
+  <section class="card">
+    <button class="primary" id="rentBtn" disabled>Rent a power bank · ₹<span id="price">20</span></button>
+    <p class="note" style="margin:8px 0 0">₹<span id="rate">10</span> per started hour. Return to any empty slot.</p>
+  </section>
+
+  <section class="card">
+    <h2>My rentals</h2>
+    <div id="rentals"><p class="sub">No rentals yet.</p></div>
+  </section>
+
+  <section class="card">
+    <details id="opsBox">
+      <summary>Operator</summary>
+      <label for="host">Broker address (EMQX deployment Overview)</label>
+      <input id="host" placeholder="your-deployment-address.emqxsl.com" autocomplete="off">
+      <label for="wsport">WebSocket TLS port</label>
+      <input id="wsport" inputmode="numeric" placeholder="8084" autocomplete="off">
+      <label for="user">Username</label>
+      <input id="user" autocomplete="off">
+      <label for="pass">Password</label>
+      <input id="pass" type="password" autocomplete="off">
+      <label for="machine">Machine ID</label>
+      <input id="machine" placeholder="VM001" autocomplete="off">
+      <div class="row" style="margin-top:12px">
+        <button id="saveBtn">Save &amp; connect</button>
+      </div>
+      <p class="note">Saved only in this browser. Use a separate broker login for this demo page.</p>
+
+      <h2 style="margin-top:18px">Machine actions</h2>
+      <div class="row">
+        <button data-cmd="locate">Locate</button>
+        <button data-cmd="status">Refresh status</button>
+        <button data-cmd="ping">Ping</button>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <button data-unlock="1">Service unlock 1</button>
+        <button data-unlock="2">Service unlock 2</button>
+        <button data-unlock="3">Service unlock 3</button>
+        <button data-unlock="4">Service unlock 4</button>
+      </div>
+
+      <h2 style="margin-top:18px">QR sticker for this machine</h2>
+      <div id="qr"></div>
+      <p class="note center" id="qrurl"></p>
+
+      <h2 style="margin-top:18px">Live messages</h2>
+      <div class="log" id="log"></div>
+    </details>
+  </section>
+</main>
+
+<div id="sheet" role="dialog" aria-modal="true">
+  <div class="card" id="sheetBody"></div>
+</div>
+
+<script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script>
+{
+const PRICE_DEPOSIT = 20, RATE_PER_HOUR = 10, PICKUP_SECONDS = 30;
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
+};
+const REASONS = {
+  no_bank_available: 'No power bank is available right now.',
+  slot_unavailable: 'That slot is not available.',
+  bank_not_found: 'That power bank is not in the machine.',
+  not_taken: 'The power bank was not taken within 30 seconds. You were not charged.',
+  command_expired: 'The request took too long to reach the machine. Please try again.',
+  lock_error: 'The machine could not unlock. Please try another time.',
+  duplicate_txn: 'This request was already handled.'
+};
+
+const params = new URLSearchParams(location.search);
+let cfg = Object.assign({host: '', wsport: '8084', user: '', pass: '', machine: 'VM001'}, store.get('pbcfg', {}));
+if (params.get('m')) cfg.machine = params.get('m').replace(/[^A-Za-z0-9_-]/g, '');
+let rentals = store.get('pbrentals', []);
+let client = null, status = null, online = false, pending = null;
+
+$('price').textContent = PRICE_DEPOSIT;
+$('rate').textContent = RATE_PER_HOUR;
+['host', 'wsport', 'user', 'pass', 'machine'].forEach(k => $(k).value = cfg[k] || '');
+
+const T = () => 'vm/' + cfg.machine;
+
+function log(dir, topic, msg) {
+  const el = $('log');
+  const line = document.createElement('div');
+  line.textContent = new Date().toLocaleTimeString() + ' ' + dir + ' ' + topic.split('/').pop() + ' ' + msg;
+  el.prepend(line);
+  while (el.childNodes.length > 80) el.lastChild.remove();
+}
+
+function renderOnline() {
+  const b = $('online');
+  b.className = 'badge ' + (online ? 'on' : 'off');
+  b.textContent = !client ? 'not set up' : online ? 'machine online' : (client.connected ? 'machine offline' : 'connecting…');
+  const avail = status ? status.avail : 0;
+  $('rentBtn').disabled = !(online && avail > 0) || !!pending;
+  $('mid').textContent = cfg.machine || '-';
+}
+
+function renderSlots() {
+  const slots = status?.slots || [1, 2, 3, 4].map(n => ({slot: n, state: 'unknown', bank: ''}));
+  const label = {available: 'Ready', empty: 'Empty', unlocked: 'Unlocked', fault: 'Fault', blocked: 'Blocked', unknown: '-'};
+  $('slots').innerHTML = slots.map(s =>
+    `<div class="slot s-${esc(s.state)}"><div class="led"></div><b>Slot ${esc(s.slot)}</b>` +
+    `<div class="bank">${esc(s.bank || '—')}</div><div class="st">${esc(label[s.state] || s.state)}</div></div>`).join('');
+  $('statusline').textContent = status
+    ? `${status.avail} available · signal ${status.csq === 99 ? '?' : status.csq + '/31'} · updated ${new Date().toLocaleTimeString()}`
+    : 'Waiting for machine status…';
+}
+
+function fee(start, end) { const h = Math.max(1, Math.ceil((end - start) / 3600000)); return h * RATE_PER_HOUR; }
+function dur(ms) { const s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60;
+  return (h ? h + 'h ' : '') + String(m).padStart(h ? 2 : 1, '0') + 'm ' + String(x).padStart(2, '0') + 's'; }
+
+function renderRentals() {
+  if (!rentals.length) { $('rentals').innerHTML = '<p class="sub">No rentals yet.</p>'; return; }
+  const now = Date.now();
+  $('rentals').innerHTML = rentals.slice().reverse().slice(0, 8).map(r => {
+    const end = r.returned || now;
+    return `<div class="rental"><div><b>${esc(r.bank)}</b> <span class="sub">from slot ${esc(r.slot)}</span><br>` +
+      `<span class="sub">${r.returned ? 'Returned to slot ' + esc(r.returnSlot) + ' · ' + new Date(r.returned).toLocaleTimeString() : 'Started ' + new Date(r.start).toLocaleTimeString()}</span></div>` +
+      `<div style="text-align:right"><div class="big ${r.returned ? '' : 'ok'}">${dur(end - r.start)}</div><span class="sub">₹${fee(r.start, end)}${r.returned ? ' charged' : ' so far'}</span></div></div>`;
+  }).join('');
+}
+setInterval(() => { if (rentals.some(r => !r.returned)) renderRentals(); }, 1000);
+
+function sheet(html) { $('sheetBody').innerHTML = html; $('sheet').classList.add('open'); }
+function closeSheet() { $('sheet').classList.remove('open'); }
+$('sheet').addEventListener('click', e => { if (e.target.id === 'sheet' || e.target.dataset.close !== undefined) { if (!pending) closeSheet(); } });
+
+function publishCmd(obj) {
+  if (!client || !client.connected) return false;
+  obj.ts = Math.floor(Date.now() / 1000);
+  const s = JSON.stringify(obj);
+  client.publish(T() + '/cmd', s, {qos: 1});
+  log('→', 'cmd', s);
+  return true;
+}
+
+// ---------------- Rent flow ----------------
+$('rentBtn').addEventListener('click', () => {
+  sheet(`<h2>Pay deposit</h2><p>₹${PRICE_DEPOSIT} deposit · ₹${RATE_PER_HOUR}/hour, deducted when you return.</p>` +
+    `<p class="note">Demo: no money is taken.</p><div class="row" style="margin-top:14px">` +
+    `<button data-close>Cancel</button><button class="primary" id="payBtn" style="flex:2 1 160px">Pay ₹${PRICE_DEPOSIT} with UPI</button></div>`);
+  $('payBtn').addEventListener('click', pay);
+});
+
+function pay() {
+  sheet('<div class="center"><div class="spinner"></div><p>Processing payment…</p></div>');
+  setTimeout(() => {
+    const txn = 'T' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    pending = {txn, stage: 'sent', t0: Date.now()};
+    renderOnline();
+    if (!publishCmd({cmd: 'rent', txn})) { failRent('Not connected.'); return; }
+    sheet('<div class="center"><div class="spinner"></div><p><b>Payment successful.</b><br>Unlocking a power bank…</p></div>');
+    pending.timer = setTimeout(() => { if (pending && pending.stage === 'sent') failRent('The machine did not answer. You were not charged.'); }, 20000);
+  }, 1200);
+}
+
+function failRent(msg) {
+  if (pending) clearTimeout(pending.timer), clearInterval(pending.count);
+  pending = null;
+  sheet(`<div class="center"><h2 class="err">Rental not started</h2><p>${esc(msg)}</p><button data-close>OK</button></div>`);
+  renderOnline();
+}
+
+function onEvent(ev) {
+  if (pending && ev.txn === pending.txn) {
+    if (ev.type === 'ack' && ev.reason !== 'duplicate_txn') {
+      pending.stage = 'unlocked'; pending.slot = ev.slot;
+      clearTimeout(pending.timer);
+      let left = PICKUP_SECONDS;
+      const draw = () => sheet(`<div class="center"><h2 class="ok">Slot ${esc(ev.slot)} is open</h2>` +
+        `<p>Take your power bank from the <b>blinking yellow</b> slot.</p><div class="big">${left}s</div></div>`);
+      draw();
+      pending.count = setInterval(() => { left = Math.max(0, left - 1); if (pending) draw(); }, 1000);
+    } else if (ev.type === 'rented') {
+      clearInterval(pending.count);
+      rentals.push({txn: ev.txn, bank: ev.bank, slot: ev.slot, start: Date.now()});
+      store.set('pbrentals', rentals);
+      pending = null;
+      sheet(`<div class="center"><h2 class="ok">Enjoy your charge!</h2><p>${esc(ev.bank)} rented. Return it to any empty slot of any machine.</p><button data-close>Done</button></div>`);
+      renderRentals(); renderOnline();
+    } else if (ev.type === 'rent_failed') {
+      failRent(REASONS[ev.reason] || ev.reason);
+    }
+  }
+  if (ev.type === 'returned') {
+    const r = rentals.find(x => !x.returned && x.bank === ev.bank);
+    if (r) {
+      r.returned = Date.now(); r.returnSlot = ev.slot;
+      store.set('pbrentals', rentals);
+      renderRentals();
+      sheet(`<div class="center"><h2 class="ok">Thanks for returning ${esc(ev.bank)}</h2>` +
+        `<p>Used for ${dur(r.returned - r.start)} · ₹${fee(r.start, r.returned)} charged, ₹${Math.max(0, PRICE_DEPOSIT - fee(r.start, r.returned))} refunded (demo).</p><button data-close>OK</button></div>`);
+    }
+  }
+}
+
+// ---------------- Operator ----------------
+document.querySelectorAll('[data-cmd]').forEach(b => b.addEventListener('click', () =>
+  publishCmd({cmd: b.dataset.cmd, txn: 'op' + Date.now().toString(36)})));
+document.querySelectorAll('[data-unlock]').forEach(b => b.addEventListener('click', () =>
+  publishCmd({cmd: 'unlock', slot: Number(b.dataset.unlock), txn: 'op' + Date.now().toString(36)})));
+
+$('saveBtn').addEventListener('click', () => {
+  cfg = {host: $('host').value.trim().replace(/^.*:\/\//, '').replace(/[:/].*$/, ''), wsport: ($('wsport').value.replace(/\D/g, '') || '8084'), user: $('user').value.trim(),
+         pass: $('pass').value, machine: ($('machine').value.trim() || 'VM001').replace(/[^A-Za-z0-9_-]/g, '')};
+  store.set('pbcfg', cfg);
+  connect();
+});
+
+function drawQr() {
+  const url = location.origin + location.pathname + '?m=' + encodeURIComponent(cfg.machine);
+  $('qrurl').textContent = url;
+  $('qr').innerHTML = '';
+  if (window.QRCode) new QRCode($('qr'), {text: url, width: 180, height: 180});
+}
+
+// ---------------- MQTT ----------------
+function connect() {
+  if (client) { try { client.end(true); } catch {} client = null; }
+  status = null; online = false;
+  renderSlots(); renderOnline(); drawQr();
+  if (!cfg.host || !cfg.user) { $('opsBox').open = true; $('online').textContent = 'set up in Operator'; return; }
+  if (!window.mqtt) { $('online').textContent = 'library failed to load'; return; }
+  client = mqtt.connect('wss://' + cfg.host + ':' + (cfg.wsport || '8084') + '/mqtt', {
+    username: cfg.user, password: cfg.pass, clean: true, reconnectPeriod: 4000, connectTimeout: 15000,
+    clientId: 'demoapp-' + Math.random().toString(16).slice(2, 10)
+  });
+  client.on('connect', () => {
+    client.subscribe([T() + '/status', T() + '/event', T() + '/online'], {qos: 1});
+    log('✓', 'broker', 'connected');
+    renderOnline();
+  });
+  client.on('close', () => { renderOnline(); });
+  client.on('error', e => { log('!', 'broker', e.message); $('online').textContent = 'login failed?'; });
+  client.on('message', (topic, buf) => {
+    const msg = typeof buf === 'string' ? buf : new TextDecoder().decode(buf);
+    log('←', topic, msg);
+    if (topic.endsWith('/online')) { online = msg === '1'; renderOnline(); return; }
+    let j; try { j = JSON.parse(msg); } catch { return; }
+    if (topic.endsWith('/status')) { status = j; renderSlots(); renderOnline(); }
+    else if (topic.endsWith('/event')) onEvent(j);
+  });
+}
+
+renderSlots(); renderRentals(); connect();
+}
+</script>
+</body>
+</html>
